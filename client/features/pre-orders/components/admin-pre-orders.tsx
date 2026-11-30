@@ -26,7 +26,14 @@ import { useNow } from "@/features/sales-tracker/hooks/use-environment";
 import { apiErrorMessage } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 
-import { deletePreOrder, getPreOrderSettings, listPreOrders, savePreOrderSettings, updatePreOrderStatus } from "../api";
+import {
+  deletePreOrder,
+  getPreOrderSettings,
+  listPreOrders,
+  resendPreOrderEmail,
+  savePreOrderSettings,
+  updatePreOrderStatus,
+} from "../api";
 import {
   addDays,
   cutoffText,
@@ -37,6 +44,7 @@ import {
   WEEKDAY_NAMES,
   weekdaysText,
 } from "../lib/days";
+import { PrepIngredients } from "./prep-ingredients";
 
 /** How far back the page loads, so recent completed and cancelled orders stay in view. */
 /** A label wrapping its field: text above, field below. */
@@ -129,6 +137,7 @@ export function AdminPreOrders() {
         preOrderCutoffDays: settings.preOrderCutoffDays,
         preOrderCutoffTime: settings.preOrderCutoffTime,
         preOrderHandoffTime: settings.preOrderHandoffTime,
+        ...(settings.preOrderDailyLimit && { preOrderDailyLimit: settings.preOrderDailyLimit }),
       });
       setLoadFailed(false);
     } catch (e) {
@@ -173,6 +182,18 @@ export function AdminPreOrders() {
     try {
       replace(await updatePreOrderStatus(order.id, { status: next, ...(why?.trim() && { reason: why.trim() }) }));
       setDialog(null);
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function resend(order: PreOrder) {
+    setBusyId(order.id);
+    setError(null);
+    try {
+      replace(await resendPreOrderEmail(order.id));
     } catch (e) {
       setError(apiErrorMessage(e));
     } finally {
@@ -373,6 +394,15 @@ export function AdminPreOrders() {
                   </tbody>
                 </table>
               )}
+              {bake.length > 0 && (
+                <PrepIngredients
+                  date={selectedDay}
+                  version={dayOrders
+                    .filter(isActive)
+                    .map((o) => `${o.id}:${o.status}`)
+                    .join()}
+                />
+              )}
             </section>
           )}
 
@@ -394,6 +424,7 @@ export function AdminPreOrders() {
                       setDialog({ kind: "cancel", order });
                     }}
                     onDelete={() => setDialog({ kind: "delete", order })}
+                    onResend={() => void resend(order)}
                   />
                 ))}
               </ul>
@@ -464,6 +495,7 @@ const OrderCard = ({
   onComplete,
   onCancel,
   onDelete,
+  onResend,
 }: {
   order: PreOrder;
   today: string;
@@ -472,6 +504,7 @@ const OrderCard = ({
   onComplete: () => void;
   onCancel: () => void;
   onDelete: () => void;
+  onResend: () => void;
 }) => (
   <li className="flex flex-col gap-3.5 rounded-card border border-border bg-surface-product px-5 py-4.5">
     <div className="flex items-start justify-between gap-3">
@@ -534,6 +567,8 @@ const OrderCard = ({
       <p className="text-label text-muted-foreground">Reason: {order.cancelReason}</p>
     )}
 
+    {order.status !== "completed" && <EmailStatus order={order} busy={busy} onResend={onResend} />}
+
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-label text-foreground-faint">Placed {timeFormat.format(new Date(order.createdAt))}</span>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -565,6 +600,42 @@ const OrderCard = ({
   </li>
 );
 
+const EMAIL_KIND: Record<NonNullable<PreOrder["lastEmail"]>["kind"], string> = {
+  placed: "Order received",
+  confirmed: "Confirmed",
+  cancelled: "Cancelled",
+};
+
+/** How the last email to the customer went, with a resend for the order's current status. */
+const EmailStatus = ({ order, busy, onResend }: { order: PreOrder; busy: boolean; onResend: () => void }) => {
+  const email = order.lastEmail;
+  const text = !email
+    ? "No email sent yet"
+    : email.status === "sent"
+      ? `“${EMAIL_KIND[email.kind]}” email sent ${timeFormat.format(new Date(email.at))}`
+      : email.status === "failed"
+        ? `“${EMAIL_KIND[email.kind]}” email failed to send`
+        : "Emails aren’t set up on the server";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-inset px-3 py-1.5">
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 text-label",
+          email?.status === "failed" ? "font-semibold text-destructive" : "text-muted-foreground",
+        )}
+      >
+        <MailIcon aria-hidden="true" className="size-4 shrink-0" />
+        {text}
+      </span>
+      {email?.status !== "skipped" && (
+        <Button variant="ghost" size="sm" disabled={busy} onClick={onResend}>
+          {email?.status === "sent" ? "Resend email" : "Send email"}
+        </Button>
+      )}
+    </div>
+  );
+};
+
 const FIELD =
   "h-auto min-h-touch rounded-control border border-border bg-surface-inset px-3 py-2.5 text-body-lg text-foreground placeholder:text-foreground-faint md:text-body-lg";
 
@@ -587,6 +658,7 @@ const ScheduleForm = ({
   const [cutoff, setCutoff] = useState(saved.preOrderCutoffDays);
   const [cutoffTime, setCutoffTime] = useState(saved.preOrderCutoffTime);
   const [time, setTime] = useState(saved.preOrderHandoffTime);
+  const [limit, setLimit] = useState(saved.preOrderDailyLimit ? String(saved.preOrderDailyLimit) : "");
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   /** Closed by default: the schedule rarely changes, so the orders stay near the top. */
@@ -597,7 +669,9 @@ const ScheduleForm = ({
     preOrderCutoffDays: cutoff,
     preOrderCutoffTime: cutoffTime,
     preOrderHandoffTime: time.trim(),
+    ...(Number(limit) > 0 && { preOrderDailyLimit: Number(limit) }),
   };
+  const limitInvalid = limit !== "" && !(Number.isInteger(Number(limit)) && Number(limit) >= 1 && Number(limit) <= 500);
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
   const next = days.length > 0 ? pickupDays(now, draft)[0] : undefined;
 
@@ -611,6 +685,7 @@ const ScheduleForm = ({
         cutoffDays: cutoff,
         cutoffTime,
         handoffTime: time.trim(),
+        dailyLimit: limit === "" ? null : Number(limit),
       });
       setMessage({ error: false, text: "Schedule saved. The menu shows it now." });
       onSaved({
@@ -618,6 +693,7 @@ const ScheduleForm = ({
         preOrderCutoffDays: settings.preOrderCutoffDays,
         preOrderCutoffTime: settings.preOrderCutoffTime,
         preOrderHandoffTime: settings.preOrderHandoffTime,
+        ...(settings.preOrderDailyLimit && { preOrderDailyLimit: settings.preOrderDailyLimit }),
       });
     } catch (e) {
       setMessage({ error: true, text: apiErrorMessage(e) });
@@ -630,6 +706,7 @@ const ScheduleForm = ({
     days.length > 0 ? weekdaysText(days, true) : "No days picked",
     cutoffTime && days.length > 0 ? `orders close ${cutoffText(draft)}` : null,
     time.trim() || null,
+    saved.preOrderDailyLimit ? `up to ${saved.preOrderDailyLimit} orders a day` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -720,6 +797,31 @@ const ScheduleForm = ({
                 maxLength={80}
               />
             </Label>
+
+            <Label className={FIELD_LABEL}>
+              <span className="text-label font-semibold text-foreground">
+                Most orders per day <span className="font-normal text-muted-foreground">(optional)</span>
+              </span>
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={500}
+                step={1}
+                className={cn(FIELD, "h-11 min-h-0 py-0")}
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+                placeholder="No limit"
+                aria-invalid={limitInvalid || undefined}
+                aria-describedby="limit-help"
+              />
+              <span
+                id="limit-help"
+                className={cn("text-label", limitInvalid ? "text-destructive" : "text-muted-foreground")}
+              >
+                {limitInvalid ? "Use a whole number from 1 to 500." : "A full day can’t be picked at checkout."}
+              </span>
+            </Label>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -733,7 +835,11 @@ const ScheduleForm = ({
                   ? `Next day customers can pick: ${dayLabel(next, today)} (Manila time).`
                   : null}
             </p>
-            <Button type="submit" size="pill" disabled={saving || !changed || days.length === 0 || !cutoffTime}>
+            <Button
+              type="submit"
+              size="pill"
+              disabled={saving || !changed || days.length === 0 || !cutoffTime || limitInvalid}
+            >
               {saving ? "Saving…" : "Save schedule"}
             </Button>
           </div>

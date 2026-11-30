@@ -12,7 +12,11 @@ import type {
 
 export type {
   DayKey,
+  FullDays,
   PreOrder,
+  PreOrderLookup,
+  PreOrderEmailKind,
+  PreOrderEmailStatus,
   PreOrderItem,
   PreOrderStatus,
   ListPreOrdersQuery,
@@ -47,6 +51,13 @@ export const preOrderSchema = z.object({
   cancelReason: z.string().exactOptional(),
   items: z.array(itemSchema),
   salesEntryId: z.uuid().exactOptional(),
+  lastEmail: z
+    .object({
+      kind: z.enum(["placed", "confirmed", "cancelled"]),
+      status: z.enum(["sent", "failed", "skipped"]),
+      at: z.iso.datetime(),
+    })
+    .exactOptional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 }) satisfies z.ZodType<PreOrder>;
@@ -92,6 +103,20 @@ const idParams = z.object({ id: z.uuid() });
 export const getPreOrderSchemas = { params: idParams };
 
 export const deletePreOrderSchemas = { params: idParams };
+
+/** `POST /pre-orders/:id/email`: sends the email for the order's current status again. */
+export const resendPreOrderEmailSchemas = { params: idParams };
+
+/** Codes use `CODE_ALPHABET` (no 0, O, 1 or I); lowercase is accepted. */
+export const lookupPreOrderSchemas = {
+  params: z.object({
+    code: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[2-9A-HJ-NP-Z]{6}$/, "Enter the 6-character order code"),
+  }),
+};
 
 export const updatePreOrderStatusSchemas = {
   params: idParams,

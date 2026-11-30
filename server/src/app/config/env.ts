@@ -56,6 +56,8 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().min(1).optional(),
   /** A sender on a domain verified in Resend, e.g. `Pato's Pâtisserie <orders@example.com>`. */
   EMAIL_FROM: z.string().min(1).optional(),
+  // The owner's inbox for a "new pre-order" email on each order. Unset = no owner email.
+  OWNER_EMAIL: z.email().optional(),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   // Blank or unset means the token (and its cookie) never expires.
@@ -63,9 +65,19 @@ const envSchema = z.object({
   JWT_REFRESH_TTL_SECONDS: optionalSeconds,
 });
 
+/** In production, sessions must expire: a stolen cookie should not work forever. */
+const envWithRules = envSchema.superRefine((value, ctx) => {
+  if (value.NODE_ENV !== "production") return;
+  for (const key of ["JWT_ACCESS_TTL_SECONDS", "JWT_REFRESH_TTL_SECONDS"] as const) {
+    if (value[key] === undefined) {
+      ctx.addIssue({ code: "custom", path: [key], message: "Required in production, e.g. 900 and 2592000" });
+    }
+  }
+});
+
 export type Env = z.infer<typeof envSchema>;
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envWithRules.safeParse(process.env);
 
 if (!parsed.success) {
   console.error(`Invalid environment variables:\n${z.prettifyError(parsed.error)}`);

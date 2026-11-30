@@ -5,6 +5,7 @@ import type { SalesEntryService } from "./sales-entry.service";
 import type { ValidatedRequest } from "@shared/middlewares/validate";
 import type {
   getSalesEntrySchemas,
+  salesSummarySchemas,
   listSalesEntriesSchemas,
   createSalesEntrySchemas,
   deleteSalesEntrySchemas,
@@ -17,6 +18,11 @@ export class SalesEntryController {
   list = async (req: ValidatedRequest<typeof listSalesEntriesSchemas>, res: Response) => {
     const entries = await this.service.list(req.query.from, req.query.to);
     sendSuccess(res, { message: "Sales entries retrieved", data: entries });
+  };
+
+  summary = async (req: ValidatedRequest<typeof salesSummarySchemas>, res: Response) => {
+    const summary = await this.service.summary(req.query.from, req.query.to);
+    sendSuccess(res, { message: "Sales summary retrieved", data: summary });
   };
 
   productSuggestions = async (_req: Request, res: Response) => {

@@ -6,6 +6,19 @@ export type DayKey = string;
 /** `pending` → `confirmed` → `completed`; `pending` or `confirmed` → `cancelled`. */
 export type PreOrderStatus = "pending" | "confirmed" | "completed" | "cancelled";
 
+export type PreOrderEmailKind = "placed" | "confirmed" | "cancelled";
+
+/** `skipped`: email isn't set up on the server (no Resend key or sender). */
+export type PreOrderEmailStatus = "sent" | "failed" | "skipped";
+
+/** The last email sent to the customer about an order. */
+export interface PreOrderEmail {
+  kind: PreOrderEmailKind;
+  status: PreOrderEmailStatus;
+  /** ISO 8601 timestamp. */
+  at: string;
+}
+
 export interface PreOrderItem {
   /** Missing once the product has been deleted; the name and price stay. */
   productId?: string;
@@ -39,6 +52,8 @@ export interface PreOrder {
   items: PreOrderItem[];
   /** The Sales Tracker entry made when the order was completed. */
   salesEntryId?: string;
+  /** Missing until the first email was tried. */
+  lastEmail?: PreOrderEmail;
   /** ISO 8601 timestamp. */
   createdAt: string;
   /** ISO 8601 timestamp. */
@@ -88,4 +103,25 @@ export interface UpdatePreOrderSettingsInput {
   /** `HH:mm`, 24-hour, Manila. */
   cutoffTime?: string;
   handoffTime?: string;
+  /** Most orders per hand-over day (1–500); `null` removes the limit. */
+  dailyLimit?: number | null;
+}
+
+/** `GET /pre-orders/full-days` (public): hand-over days that reached the daily limit, from today on. */
+export interface FullDays {
+  days: DayKey[];
+}
+
+/** `GET /pre-orders/lookup/:code` (public): what a customer sees on `/order/<code>`. No email or number. */
+export interface PreOrderLookup {
+  code: string;
+  /** The first word of the customer's name. */
+  firstName: string;
+  pickupDate: DayKey;
+  status: PreOrderStatus;
+  cancelReason?: string;
+  items: Omit<PreOrderItem, "productId">[];
+  total: number;
+  /** The owner's hand-over time and place, may be empty. */
+  handoffTime: string;
 }

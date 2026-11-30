@@ -1,24 +1,27 @@
 "use client";
 
+import type { SalesSummary } from "@common/modules/sales-entry";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SignOutButton } from "@/features/auth/components/sign-out";
 import { formatPeso } from "@/features/sales-tracker/lib/money";
-import { groupByDay } from "@/features/sales-tracker/lib/totals";
-import type { DayKey, SalesEntry } from "@/features/sales-tracker/types";
+import type { DayKey } from "@/features/sales-tracker/types";
+import { cn } from "@/lib/utils";
 
+import { getSalesSummary } from "../api";
 import {
   bucketsFor,
   change,
   cumulative,
   formatDayKey,
+  profitOf,
   RANGES,
   type RangeId,
   summarize,
-  topProducts,
+  toDayTotals,
   totalsPerBucket,
   weekdayAverages,
 } from "../lib/progress";
@@ -33,44 +36,78 @@ const UNIT: Record<RangeId, string> = { "7d": "day", "30d": "day", "90d": "week"
 const plural = (count: number, word: string, many = `${word}s`) =>
   `${count.toLocaleString("en-PH")} ${count === 1 ? word : many}`;
 
+interface Loaded {
+  range: RangeId;
+  current: SalesSummary;
+  previous: SalesSummary;
+}
+
+/** The range's summary and the one before it. `undefined` while loading, `null` when it failed. */
+function useSummaries(range: RangeId, today: DayKey) {
+  const [loaded, setLoaded] = useState<Loaded | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    const { current, previous } = bucketsFor(range, today);
+    const last = current[current.length - 1].to;
+    Promise.all([
+      // Up to today, so the weekday averages count only days that have happened.
+      getSalesSummary({ from: current[0].from, to: last < today ? last : today }),
+      getSalesSummary({ from: previous[0].from, to: previous[previous.length - 1].to }),
+    ]).then(
+      ([currentSummary, previousSummary]) =>
+        !cancelled && setLoaded({ range, current: currentSummary, previous: previousSummary }),
+      () => !cancelled && setLoaded(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [range, today]);
+  return loaded;
+}
+
 /**
- * The Progress page: how sales are going, from the Sales Tracker's entries. The range filter scopes
- * every tile and chart below it. `entries` is `null` when loading failed.
+ * The Progress page: how sales are going, from the Sales Tracker's entries (totals from the server). The range
+ * filter scopes every tile and chart below it. `fallback` shows until the first load.
  */
 export function Progress({
-  entries,
   today,
   showThemeToggle = false,
+  fallback = null,
 }: {
-  entries: SalesEntry[] | null;
   today: DayKey;
   showThemeToggle?: boolean;
+  fallback?: ReactNode;
 }) {
   const [range, setRange] = useState<RangeId>("30d");
-  const days = useMemo(() => groupByDay(entries ?? []), [entries]);
+  const loaded = useSummaries(range, today);
+  const [shown, setShown] = useState<Loaded | null | undefined>(undefined);
+  // Keep the last range on screen while the next one loads.
+  if (loaded !== undefined && loaded !== shown) setShown(loaded);
+  const loading = loaded === undefined || (shown != null && shown.range !== range);
 
   const view = useMemo(() => {
-    const { current, previous } = bucketsFor(range, today);
+    if (!shown) return null;
+    const { current, previous } = bucketsFor(shown.range, today);
+    const days = toDayTotals([...shown.previous.days, ...shown.current.days]);
     const totals = totalsPerBucket(days, current);
-    const previousTotals = totalsPerBucket(days, previous);
-    const summary = summarize(days, current);
-    const previousSummary = summarize(days, previous);
     return {
       current,
       previous,
       totals,
-      summary,
-      previousSummary,
+      summary: summarize(days, current),
+      previousSummary: summarize(days, previous),
       pace: cumulative(totals),
-      previousPace: cumulative(previousTotals),
-      products: topProducts(days, current),
-      weekdays: weekdayAverages(days, current, today),
+      previousPace: cumulative(totalsPerBucket(days, previous)),
+      products: shown.current.products.slice(0, 6),
+      profit: profitOf(shown.current.products),
+      weekdays: weekdayAverages(shown.current.weekdays),
     };
-  }, [days, range, today]);
+  }, [shown, today]);
 
-  const meta = RANGES.find((r) => r.id === range) ?? RANGES[1];
-  const unit = UNIT[range];
-  const { summary, previousSummary } = view;
+  if (shown === undefined) return fallback;
+
+  const meta = RANGES.find((r) => r.id === (shown?.range ?? range)) ?? RANGES[1];
+  const unit = UNIT[shown?.range ?? range];
 
   return (
     <main className="page-padding mx-auto flex w-full max-w-content flex-1 flex-col gap-section">
@@ -109,37 +146,42 @@ export function Progress({
         ))}
       </ToggleGroup>
 
-      {entries === null ? (
+      {view === null ? (
         <p role="alert" className="m-0 rounded-card bg-danger-bg px-5 py-4 text-body text-danger-alert-text">
           Couldn’t load sales. Refresh the page to try again.
         </p>
       ) : (
-        <>
+        <div
+          aria-busy={loading}
+          className={cn("flex flex-col gap-section transition-opacity", loading && "opacity-60")}
+        >
           <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile
               hero
               label="Revenue"
-              value={formatPeso(summary.revenue)}
-              footnote={<Delta value={change(summary.revenue, previousSummary.revenue)} against={meta.previous} />}
+              value={formatPeso(view.summary.revenue)}
+              footnote={
+                <Delta value={change(view.summary.revenue, view.previousSummary.revenue)} against={meta.previous} />
+              }
               className="col-span-2 lg:col-span-1"
             />
             <StatTile
               label="Entries"
-              value={summary.entries.toLocaleString("en-PH")}
-              footnote={<Delta value={change(summary.entries, previousSummary.entries)} against="previous" />}
+              value={view.summary.entries.toLocaleString("en-PH")}
+              footnote={<Delta value={change(view.summary.entries, view.previousSummary.entries)} against="previous" />}
             />
             <StatTile
               label="Items sold"
-              value={summary.items.toLocaleString("en-PH")}
-              footnote={<Delta value={change(summary.items, previousSummary.items)} against="previous" />}
+              value={view.summary.items.toLocaleString("en-PH")}
+              footnote={<Delta value={change(view.summary.items, view.previousSummary.items)} against="previous" />}
             />
             <StatTile
               label="Best day"
-              value={summary.bestDay ? formatPeso(summary.bestDay.total) : "—"}
+              value={view.summary.bestDay ? formatPeso(view.summary.bestDay.total) : "—"}
               footnote={
                 <p className="m-0 text-label text-muted-foreground">
-                  {summary.bestDay
-                    ? `${formatDayKey(summary.bestDay.key)} · ${plural(summary.sellingDays, "selling day")}`
+                  {view.summary.bestDay
+                    ? `${formatDayKey(view.summary.bestDay.key)} · ${plural(view.summary.sellingDays, "selling day")}`
                     : "No sales yet"}
                 </p>
               }
@@ -152,7 +194,7 @@ export function Progress({
             subtitle={`${view.current[0].long} to ${view.current[view.current.length - 1].long}`}
           >
             <ColumnChart
-              label={`Revenue per ${unit} for the last ${meta.label}, ${formatPeso(summary.revenue)} in total`}
+              label={`Revenue per ${unit} for the last ${meta.label}, ${formatPeso(view.summary.revenue)} in total`}
               points={view.totals.map((total) => ({
                 key: total.bucket.from,
                 short: total.bucket.short,
@@ -200,7 +242,7 @@ export function Progress({
               />
             </ChartCard>
             <ChartCard title="Top products" subtitle={`By revenue, last ${meta.label}`}>
-              <TopProducts products={view.products} />
+              <TopProducts products={view.products} profit={view.profit} />
             </ChartCard>
           </div>
 
@@ -217,7 +259,7 @@ export function Progress({
               }))}
             />
           </ChartCard>
-        </>
+        </div>
       )}
     </main>
   );

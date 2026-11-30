@@ -4,7 +4,7 @@ Guidance for AI agents working in this repository.
 
 ## Project Overview
 
-Pato's Pâtisserie: a bakery's website and owner tools. Next.js 16 + Tailwind 4 in `client/` (pnpm), Express 5 API in `server/` (npm), shared TypeScript contracts in `shared/`, Postgres on Neon through Prisma. Pages: public **Landing** `/` and **Menu** `/menu` (with pre-orders); owner **Sales Tracker** `/sales-tracker`, **Progress** `/progress` and **Recipe Book** `/recipes`. One theme with light (default) and dark modes. Original design specs are in `docs/*_V1.md`; new features get a spec in `docs/specs/`.
+Pato's Pâtisserie: a bakery's website and owner tools. Next.js 16 + Tailwind 4 in `client/` (pnpm), Express 5 API in `server/` (npm), shared TypeScript contracts in `shared/`, Postgres on Neon through Prisma. Pages: public **Landing** `/` and **Menu** `/menu` (with pre-orders); owner **Sales Tracker** `/sales-tracker`, **Progress** `/progress`, **Costing** `/costing` and **Recipe Book** `/recipes`; customers check an order at `/order/<code>`. One theme with light (default) and dark modes. Original design specs are in `docs/*_V1.md`; new features get a spec in `docs/specs/`.
 
 ## Commands
 
@@ -36,6 +36,7 @@ Loaded when you open files in that folder (each folder's `CLAUDE.md` imports its
 | Pre-orders (bag on `/menu`, `/cms/pre-orders`) | `client/features/pre-orders/` | `docs/architecture/pre-orders.md` |
 | Sales Tracker `/sales-tracker` | `client/features/sales-tracker/` | `docs/architecture/sales-tracker.md` |
 | Progress `/progress` | `client/features/progress/` | `docs/architecture/progress.md` |
+| Costing `/costing` (notes, Google Sheet, ingredient prices, margins) | `client/features/costing/` | `docs/architecture/costing.md` |
 | CMS `/cms` (and its notifications, `client/features/notifications/`) | `client/features/admin/` | `docs/architecture/admin.md` |
 | Owner login `/sc/auth/login` | `client/features/auth/` | `docs/architecture/auth.md` |
 | Server, layout, request path, deployment | `server/` | `docs/architecture/system.md` |

@@ -3,17 +3,20 @@ import { randomInt } from "node:crypto";
 import { logger } from "@shared/logger";
 import type { Product } from "@common/modules/product";
 import { DEFAULT_SETTINGS } from "../menu/menu.service";
-import type { PreOrderMailer } from "./pre-order.mailer";
 import type { BusinessSettings } from "@common/modules/menu";
 import type { MenuRepository } from "../menu/menu.repository";
 import type { PreOrderRepository } from "./pre-order.repository";
+import { orderTotal, type PreOrderMailer } from "./pre-order.mailer";
 import type { ProductsRepository } from "../products/products.repository";
 import type { PreOrderNotifier } from "../notification/notification.service";
 import { BadRequestError, ConflictError, NotFoundError } from "@shared/errors/AppError";
 import type {
   DayKey,
+  FullDays,
   PreOrder,
   PreOrderItem,
+  PreOrderLookup,
+  PreOrderEmailKind,
   ListPreOrdersQuery,
   CreatePreOrderInput,
   UpdatePreOrderStatusInput,
@@ -81,13 +84,19 @@ export class PreOrderService {
     if (!settings.preOrdersOpen) throw new ConflictError("We’re not taking pre-orders right now.");
     this.assertPickupDate(input.pickupDate, settings);
 
-    const order = await this.repository.create({
-      ...input,
-      note: input.note ?? "",
-      code: await this.uniqueCode(),
-      items: await this.priceItems(items, input.pickupDate),
-    });
-    void this.mailer.send("placed", order, settings);
+    const order = await this.repository.create(
+      {
+        ...input,
+        note: input.note ?? "",
+        code: await this.uniqueCode(),
+        items: await this.priceItems(items, input.pickupDate),
+      },
+      settings.preOrderDailyLimit,
+    );
+    if (!order) throw new ConflictError("That day is full. Please pick another day.");
+    // Emails go out after the response; how the customer's went is saved on the order.
+    void this.emailCustomer("placed", order, settings);
+    void this.mailer.sendOwnerAlert(order, settings);
     // The order is saved, so a failed notification must not fail the customer's request.
     await this.notifier
       .preOrderPlaced(order)
@@ -107,18 +116,74 @@ export class PreOrderService {
     const updated =
       status === "completed"
         ? await this.repository.complete(id, {
-            date: manilaNow(this.clock()).slice(0, 16),
+            date: this.completionDate(current.pickupDate),
             title: `Pre-order ${current.code}`,
             note: [current.customerName, current.handoff].filter(Boolean).join(" · "),
           })
         : await this.repository.setStatus(id, current.status, status, reason || undefined);
     if (!updated) throw new ConflictError("This pre-order was just changed. Reload and try again.");
 
-    if (status !== "completed") {
-      const settings = (await this.settings.findSettings()) ?? DEFAULT_SETTINGS;
-      void this.mailer.send(status, updated, settings);
-    }
+    if (status === "completed") return updated;
+    const settings = (await this.settings.findSettings()) ?? DEFAULT_SETTINGS;
+    return this.emailCustomer(status, updated, settings);
+  }
+
+  /** Sends the email for the order's current status again (not for handed-over orders). */
+  async resendEmail(id: string): Promise<PreOrder> {
+    const order = await this.getById(id);
+    if (order.status === "completed") throw new ConflictError("A handed-over pre-order has no email to send.");
+    const settings = (await this.settings.findSettings()) ?? DEFAULT_SETTINGS;
+    const kind = order.status === "pending" ? "placed" : order.status;
+    const updated = await this.emailCustomer(kind, order, settings);
+    if (updated.lastEmail?.status === "skipped") throw new ConflictError("Emails aren’t set up on the server.");
     return updated;
+  }
+
+  /** Hand-over days from today on that reached the daily limit. */
+  async fullDays(): Promise<FullDays> {
+    const settings = (await this.settings.findSettings()) ?? DEFAULT_SETTINGS;
+    if (settings.preOrderDailyLimit === undefined) return { days: [] };
+    const today = manilaNow(this.clock()).slice(0, 10);
+    return { days: await this.repository.fullDays(today, settings.preOrderDailyLimit) };
+  }
+
+  /** What the customer sees on `/order/<code>`: no email, number or note. */
+  async lookup(code: string): Promise<PreOrderLookup> {
+    const order = await this.repository.findByCode(code);
+    if (!order) throw new NotFoundError("No pre-order with that code.");
+    const settings = (await this.settings.findSettings()) ?? DEFAULT_SETTINGS;
+    return {
+      code: order.code,
+      firstName: order.customerName.trim().split(/\s+/)[0] ?? "",
+      pickupDate: order.pickupDate,
+      status: order.status,
+      ...(order.status === "cancelled" && order.cancelReason && { cancelReason: order.cancelReason }),
+      items: order.items.map(({ productName, price, quantity }) => ({ productName, price, quantity })),
+      total: orderTotal(order),
+      handoffTime: settings.preOrderHandoffTime,
+    };
+  }
+
+  /** Emails the customer and saves how it went; returns the order with `lastEmail`. */
+  private async emailCustomer(kind: PreOrderEmailKind, order: PreOrder, settings: BusinessSettings) {
+    const status = await this.mailer.send(kind, order, settings);
+    try {
+      return (await this.repository.setEmail(order.id, kind, status)) ?? order;
+    } catch (error) {
+      logger.error({ err: error, code: order.code }, "Couldn’t save the pre-order email status");
+      return order;
+    }
+  }
+
+  /**
+   * The Sales Tracker entry's date: the hand-over day (at noon, or now when that is today), so a late click
+   * doesn't move the sale. An order completed before its day is dated now, as entries can't be in the future.
+   */
+  private completionDate(pickupDate: DayKey) {
+    const now = manilaNow(this.clock()).slice(0, 16);
+    const today = now.slice(0, 10);
+    if (pickupDate < today) return `${pickupDate}T12:00`;
+    return now;
   }
 
   async delete(id: string): Promise<void> {

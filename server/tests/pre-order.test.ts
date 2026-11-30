@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createApp } from "@app/app";
 import type { Product } from "@common/modules/product";
 import type { BusinessSettings } from "@modules/menu/menu.schema";
-import type { PreOrderEmailKind } from "@modules/pre-order/pre-order.mailer";
-import { renderPreOrderEmail } from "@modules/pre-order/pre-order.mailer";
+import type { PreOrderEmailKind, PreOrderEmailStatus } from "@modules/pre-order/pre-order.mailer";
+import { orderStatusUrl, renderOwnerAlert, renderPreOrderEmail } from "@modules/pre-order/pre-order.mailer";
 import type { CompletionEntry, NewPreOrder, PreOrderRepository } from "@modules/pre-order/pre-order.repository";
 import type { PreOrder } from "@modules/pre-order/pre-order.schema";
 import { PreOrderService, priceOn } from "@modules/pre-order/pre-order.service";
@@ -31,6 +31,8 @@ describe("PreOrderService", () => {
   let orders: PreOrder[];
   let entries: CompletionEntry[];
   let sent: { kind: PreOrderEmailKind; code: string }[];
+  let ownerAlerts: string[];
+  let emailResult: PreOrderEmailStatus;
   let notified: string[];
   let settings: BusinessSettings;
   let pandesal: Product;
@@ -43,6 +45,8 @@ describe("PreOrderService", () => {
     orders = [];
     entries = [];
     sent = [];
+    ownerAlerts = [];
+    emailResult = "sent";
     notified = [];
     settings = {
       businessName: "Pato",
@@ -61,8 +65,23 @@ describe("PreOrderService", () => {
     repository = {
       findAll: async () => orders,
       findById: async (id) => orders.find((o) => o.id === id) ?? null,
+      findByCode: async (code) => orders.find((o) => o.code === code) ?? null,
       codeExists: async (code) => orders.some((o) => o.code === code),
-      create: async (input: NewPreOrder) => {
+      fullDays: async (from, limit) => {
+        const counts = new Map<string, number>();
+        for (const o of orders) {
+          if (o.status !== "cancelled" && o.pickupDate >= from)
+            counts.set(o.pickupDate, (counts.get(o.pickupDate) ?? 0) + 1);
+        }
+        return [...counts].filter(([, n]) => n >= limit).map(([day]) => day);
+      },
+      setEmail: async (id, kind, status) => {
+        const order = orders.find((o) => o.id === id);
+        return order ? Object.assign(order, { lastEmail: { kind, status, at: NOW.toISOString() } }) : null;
+      },
+      create: async (input: NewPreOrder, dailyLimit?: number) => {
+        const taken = orders.filter((o) => o.pickupDate === input.pickupDate && o.status !== "cancelled").length;
+        if (dailyLimit !== undefined && taken >= dailyLimit) return null;
         const order: PreOrder = {
           ...input,
           handoff: "",
@@ -95,7 +114,16 @@ describe("PreOrderService", () => {
       repository,
       { findById: async (id) => products.find((p) => p.id === id) ?? null },
       { findSettings: async () => settings },
-      { send: async (kind, order) => void sent.push({ kind, code: order.code }) },
+      {
+        send: async (kind, order) => {
+          sent.push({ kind, code: order.code });
+          return emailResult;
+        },
+        sendOwnerAlert: async (order) => {
+          ownerAlerts.push(order.code);
+          return "sent";
+        },
+      },
       { preOrderPlaced: async (order) => void notified.push(order.code) },
       () => NOW,
     );
@@ -124,7 +152,58 @@ describe("PreOrderService", () => {
       { productId: ensaymada.id, productName: "Ensaymada", price: 50, quantity: 1 },
     ]);
     expect(sent).toEqual([{ kind: "placed", code: order.code }]);
+    expect(ownerAlerts).toEqual([order.code]);
     expect(notified).toEqual([order.code]);
+    await Promise.resolve();
+    expect((await service.getById(order.id)).lastEmail).toMatchObject({ kind: "placed", status: "sent" });
+  });
+
+  it("closes a day once it has the daily limit of orders (cancelled ones don't count)", async () => {
+    settings.preOrderDailyLimit = 2;
+    const first = await service.create(input());
+    await service.create(input());
+    await expect(service.create(input())).rejects.toThrow("That day is full");
+    expect(await service.fullDays()).toEqual({ days: ["2026-11-26"] });
+    await service.updateStatus(first.id, { status: "cancelled" });
+    expect(await service.fullDays()).toEqual({ days: [] });
+    await expect(service.create(input())).resolves.toMatchObject({ pickupDate: "2026-11-26" });
+    delete settings.preOrderDailyLimit;
+    await expect(service.create(input())).resolves.toMatchObject({ pickupDate: "2026-11-26" });
+  });
+
+  it("saves each email's result and resends the current status's email", async () => {
+    emailResult = "failed";
+    const { id } = await service.create(input());
+    const confirmed = await service.updateStatus(id, { status: "confirmed" });
+    expect(confirmed.lastEmail).toMatchObject({ kind: "confirmed", status: "failed" });
+    emailResult = "sent";
+    expect((await service.resendEmail(id)).lastEmail).toMatchObject({ kind: "confirmed", status: "sent" });
+    expect(sent.map((s) => s.kind)).toEqual(["placed", "confirmed", "confirmed"]);
+    emailResult = "skipped";
+    await expect(service.resendEmail(id)).rejects.toThrow("Emails aren’t set up");
+    emailResult = "sent";
+    await service.updateStatus(id, { status: "completed" });
+    await expect(service.resendEmail(id)).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("looks an order up by code without the customer's contact details", async () => {
+    settings.preOrderHandoffTime = "12–1 PM, canteen";
+    const order = await service.create(input({ customerName: "Ana Cruz", note: "No nuts" }));
+    const found = await service.lookup(order.code);
+    expect(found).toEqual({
+      code: order.code,
+      firstName: "Ana",
+      pickupDate: "2026-11-26",
+      status: "pending",
+      items: [
+        { productName: "Ube Pandesal", price: 40, quantity: 5 },
+        { productName: "Ensaymada", price: 50, quantity: 1 },
+      ],
+      total: 250,
+      handoffTime: "12–1 PM, canteen",
+    });
+    expect(JSON.stringify(found)).not.toMatch(/example\.com|0917|nuts/);
+    await expect(service.lookup("ZZZZZZ")).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it("prices a product with sizes per size and needs an available size", async () => {
@@ -224,7 +303,7 @@ describe("PreOrderService", () => {
       repository,
       { findById: async (id) => products.find((p) => p.id === id) ?? null },
       { findSettings: async () => settings },
-      { send: async () => undefined },
+      { send: async () => "sent", sendOwnerAlert: async () => "sent" },
       {
         preOrderPlaced: async () => {
           throw new Error("database down");
@@ -243,6 +322,7 @@ describe("PreOrderService", () => {
     const done = await service.updateStatus(id, { status: "completed" });
     expect(done.status).toBe("completed");
     expect(done.salesEntryId).toBeDefined();
+    // Completed before its hand-over day: dated now, since sales entries can't be in the future.
     expect(entries).toEqual([{ date: "2026-11-25T10:00", title: `Pre-order ${code}`, note: "Ana" }]);
     expect(sent.map((s) => s.kind)).toEqual(["placed", "confirmed"]);
     await expect(service.updateStatus(id, { status: "cancelled" })).rejects.toMatchObject({ statusCode: 409 });
@@ -257,6 +337,21 @@ describe("PreOrderService", () => {
     expect(sent.at(-1)?.kind).toBe("cancelled");
     await service.delete(id);
     await expect(service.getById(id)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("dates a late completion on the hand-over day", async () => {
+    const { id } = await service.create(input());
+    await service.updateStatus(id, { status: "confirmed" });
+    service = new PreOrderService(
+      repository,
+      { findById: async () => null },
+      { findSettings: async () => settings },
+      { send: async () => "sent", sendOwnerAlert: async () => "sent" },
+      { preOrderPlaced: async () => undefined },
+      () => new Date("2026-11-28T03:00:00Z"),
+    );
+    await service.updateStatus(id, { status: "completed" });
+    expect(entries.at(-1)?.date).toBe("2026-11-26T12:00");
   });
 });
 
@@ -285,6 +380,25 @@ describe("pre-order helpers", () => {
     expect(html).toContain("Pan &amp; Co");
     expect(html).not.toContain("<b>Ana");
     expect(html).toContain("12–1 PM &lt;canteen&gt;");
+    expect(html).toContain(orderStatusUrl("ABC234"));
+    expect(orderStatusUrl("ABC234", "https://pato.example/")).toBe("https://pato.example/order/ABC234");
+  });
+
+  it("gives the owner the customer's contact details, escaped", () => {
+    const order = {
+      code: "ABC234",
+      customerName: "<i>Ana</i>",
+      email: "ana@example.com",
+      contactNumber: "0917 123 4567",
+      note: "No <nuts>",
+      pickupDate: "2026-11-26",
+      items: [{ productName: "Pan", price: 10, quantity: 2 }],
+    } as PreOrder;
+    const { subject, html } = renderOwnerAlert(order);
+    expect(subject).toContain("ABC234");
+    expect(html).toContain("ana@example.com · 0917 123 4567");
+    expect(html).toContain("&lt;i&gt;Ana&lt;/i&gt;");
+    expect(html).toContain("No &lt;nuts&gt;");
   });
 });
 
@@ -317,6 +431,13 @@ describe("pre-order routes", () => {
     expect(res.body).toMatchObject({ success: false, statusCode: 429 });
   });
 
+  it("serves the public lookup and full days, and guards the resend", async () => {
+    await request(app).get("/api/v1/pre-orders/lookup/abc").expect(400);
+    await request(app).get("/api/v1/pre-orders/lookup/ABC10O").expect(400);
+    await request(app).post(`/api/v1/pre-orders/${randomUUID()}/email`).expect(401);
+    await request(app).post("/api/v1/pre-orders/nope/email").set("Cookie", authCookie()).expect(400);
+  });
+
   it("validates owner requests", async () => {
     const cookie = authCookie();
     await request(app).get("/api/v1/pre-orders?status=lost").set("Cookie", cookie).expect(400);
@@ -340,6 +461,9 @@ describe("pre-order routes", () => {
       { cutoffTime: "24:00" },
       { cutoffTime: "6pm" },
       { handoffTime: "x".repeat(81) },
+      { dailyLimit: 0 },
+      { dailyLimit: 501 },
+      { dailyLimit: 2.5 },
     ]) {
       await request(app).put("/api/v1/menu/settings/pre-orders").set("Cookie", cookie).send(body).expect(400);
     }

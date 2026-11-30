@@ -12,6 +12,7 @@ import {
   WalletIcon,
   XIcon,
 } from "lucide-react";
+import Link from "next/link";
 import {
   type ComponentType,
   type FormEvent,
@@ -36,7 +37,7 @@ import { PHONE_QUERY, useMediaQuery, useNow } from "@/features/sales-tracker/hoo
 import { apiErrorMessage, isApiError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 
-import { createPreOrder } from "../api";
+import { createPreOrder, getFullDays } from "../api";
 import { dayLabel, orderTotal, pickupDays, priceOnDay, totalOf, weekdaysText } from "../lib/days";
 import { MAX_QUANTITY, useBag } from "./bag-provider";
 import { QuantityStepper } from "./quantity-stepper";
@@ -130,6 +131,9 @@ const CheckoutBody = ({
   const today = now?.slice(0, 10) ?? null;
   const schedule = bag?.schedule;
   const days = useMemo(() => (now && schedule ? pickupDays(now, schedule) : []), [now, schedule]);
+  /** Days that reached the owner's daily limit; listed but can't be picked. */
+  const [fullDays, setFullDays] = useState<string[]>([]);
+  const openDays = useMemo(() => days.filter((d) => !fullDays.includes(d)), [days, fullDays]);
   const [day, setDay] = useState("");
   const [customer, setCustomer] = useState<Customer>(EMPTY_CUSTOMER);
   /** Short notes, sent as one note (a line each). */
@@ -146,8 +150,21 @@ const CheckoutBody = ({
 
   // Keep the chosen day valid as the date moves on (and pick the first one to start).
   useEffect(() => {
-    setDay((current) => (days.includes(current) ? current : (days[0] ?? "")));
-  }, [days]);
+    setDay((current) => (openDays.includes(current) ? current : (openDays[0] ?? "")));
+  }, [openDays]);
+
+  // Which days are full, fresh each time checkout opens. If it fails, the server still refuses a full day.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    getFullDays().then(
+      (full) => !cancelled && setFullDays(full),
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   // A new checkout starts on the form, not on the last order's "Pre-order sent!". Before paint, so it
   // never shows for a frame.
@@ -220,6 +237,8 @@ const CheckoutBody = ({
       setPhase("idle");
       setConfirming(false);
       setError({ message: apiErrorMessage(e), fields: isApiError(e) ? e.fieldErrors : {} });
+      // The day may have just filled up: refresh which days can be picked.
+      if (isApiError(e) && e.statusCode === 409) getFullDays().then(setFullDays, () => undefined);
     }
   }
 
@@ -246,6 +265,12 @@ const CheckoutBody = ({
         <div className="flex flex-col gap-1 rounded-card border border-dashed border-input bg-surface-note px-4 py-3.5">
           <span className="text-label-sm font-bold tracking-eyebrow-sm text-honey uppercase">Order code</span>
           <span className="font-mono text-sheet-title font-bold tracking-widest text-foreground">{placed.code}</span>
+          <Link
+            href={`/order/${placed.code}`}
+            className="w-fit text-body font-medium text-honey underline-offset-4 hover:underline"
+          >
+            Check its status anytime
+          </Link>
         </div>
         <Button size="call" onClick={finish}>
           Done
@@ -309,8 +334,9 @@ const CheckoutBody = ({
           className="text-body-lg"
         >
           {days.map((d) => (
-            <NativeSelectOption key={d} value={d}>
+            <NativeSelectOption key={d} value={d} disabled={fullDays.includes(d)}>
               {dayLabel(d, today ?? undefined)}
+              {fullDays.includes(d) ? " · full" : ""}
             </NativeSelectOption>
           ))}
         </NativeSelect>
