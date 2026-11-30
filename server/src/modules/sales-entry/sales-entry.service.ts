@@ -3,6 +3,7 @@ import { BadRequestError, NotFoundError } from "@shared/errors/AppError";
 import type {
   DayKey,
   SalesEntry,
+  SalesSummary,
   LocalDateTime,
   ProductSuggestion,
   CreateSalesEntryInput,
@@ -18,11 +19,60 @@ const CLOCK_SKEW_MS = 5 * 60 * 1000;
 export const manilaNow = (now: Date): LocalDateTime =>
   new Date(now.getTime() + MANILA_OFFSET_MS).toISOString().slice(0, 16);
 
+/** Ingredient cost per piece by lowercased product name (with `name (size)` for sizes). */
+export interface UnitCostSource {
+  unitCosts(): Promise<Map<string, number>>;
+}
+
+const noCosts: UnitCostSource = { unitCosts: async () => new Map() };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Calendar days per weekday (Sunday first) from `from` to `to`, both inclusive. */
+export const weekdayCounts = (from: DayKey, to: DayKey): number[] => {
+  const counts = [0, 0, 0, 0, 0, 0, 0];
+  const start = new Date(`${from}T00:00:00Z`).getTime();
+  const days = Math.round((new Date(`${to}T00:00:00Z`).getTime() - start) / DAY_MS) + 1;
+  const first = new Date(start).getUTCDay();
+  for (let weekday = 0; weekday < 7; weekday++) {
+    const offset = (weekday - first + 7) % 7;
+    counts[weekday] = offset < days ? Math.floor((days - 1 - offset) / 7) + 1 : 0;
+  }
+  return counts;
+};
+
+const cents = (value: number) => Math.round(value * 100) / 100;
+
 export class SalesEntryService {
   constructor(
     private readonly repository: SalesEntryRepository,
     private readonly clock: () => Date = () => new Date(),
+    private readonly costs: UnitCostSource = noCosts,
   ) {}
+
+  /** Totals per day, product and weekday for the Progress page, worked out in the database. */
+  async summary(from: DayKey, to: DayKey): Promise<SalesSummary> {
+    const [{ days, products }, unitCosts] = await Promise.all([
+      this.repository.summarize(from, to),
+      this.costs.unitCosts(),
+    ]);
+    const counts = weekdayCounts(from, to);
+    const revenue = [0, 0, 0, 0, 0, 0, 0];
+    for (const day of days) {
+      const weekday = new Date(`${day.day}T00:00:00Z`).getUTCDay();
+      revenue[weekday] = (revenue[weekday] ?? 0) + day.revenue;
+    }
+    return {
+      from,
+      to,
+      days,
+      products: products.map((product) => {
+        const unitCost = unitCosts.get(product.productName.trim().toLowerCase());
+        return unitCost === undefined ? product : { ...product, cost: cents(unitCost * product.quantity) };
+      }),
+      weekdays: counts.map((count, weekday) => ({ weekday, revenue: cents(revenue[weekday] ?? 0), days: count })),
+    };
+  }
 
   list(from?: DayKey, to?: DayKey): Promise<SalesEntry[]> {
     return this.repository.findAll(from, to);

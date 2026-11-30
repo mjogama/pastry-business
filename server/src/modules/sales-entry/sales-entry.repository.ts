@@ -3,6 +3,8 @@ import type { Prisma } from "../../generated/prisma/client";
 import type {
   DayKey,
   SalesEntry,
+  SalesDayTotal,
+  SalesProductTotal,
   LocalDateTime,
   CreateSalesEntryInput,
   UpdateSalesEntryInput,
@@ -45,6 +47,8 @@ export interface ProductSale {
 }
 
 export interface SalesEntryRepository {
+  /** Totals per Manila day (days with sales only) and per product (names merged ignoring case), from SQL. */
+  summarize(from: DayKey, to: DayKey): Promise<{ days: SalesDayTotal[]; products: SalesProductTotal[] }>;
   /** Entries between two Manila days (both inclusive, either open), by date then creation. */
   findAll(from?: DayKey, to?: DayKey): Promise<SalesEntry[]>;
   findById(id: string): Promise<SalesEntry | null>;
@@ -56,6 +60,45 @@ export interface SalesEntryRepository {
 }
 
 export class PrismaSalesEntryRepository implements SalesEntryRepository {
+  async summarize(from: DayKey, to: DayKey): Promise<{ days: SalesDayTotal[]; products: SalesProductTotal[] }> {
+    const start = toDbDate(`${from}T00:00`);
+    const end = toDbDate(`${to}T23:59`);
+    const [days, products] = await Promise.all([
+      db.$queryRaw<{ day: string; revenue: Prisma.Decimal; entries: bigint; items: bigint }[]>`
+        SELECT to_char(e."date", 'YYYY-MM-DD') AS day,
+               SUM(i."price" * i."quantity") AS revenue,
+               COUNT(DISTINCT e."id") AS entries,
+               SUM(i."quantity") AS items
+        FROM "sales_entries" e
+        JOIN "sales_items" i ON i."salesEntryId" = e."id"
+        WHERE e."date" >= ${start} AND e."date" <= ${end}
+        GROUP BY 1
+        ORDER BY 1`,
+      db.$queryRaw<{ name: string; revenue: Prisma.Decimal; quantity: bigint }[]>`
+        SELECT (ARRAY_AGG(TRIM(i."productName") ORDER BY e."date" DESC, e."createdAt" DESC))[1] AS name,
+               SUM(i."price" * i."quantity") AS revenue,
+               SUM(i."quantity") AS quantity
+        FROM "sales_items" i
+        JOIN "sales_entries" e ON e."id" = i."salesEntryId"
+        WHERE e."date" >= ${start} AND e."date" <= ${end}
+        GROUP BY LOWER(TRIM(i."productName"))
+        ORDER BY revenue DESC, name`,
+    ]);
+    return {
+      days: days.map((row) => ({
+        day: row.day,
+        revenue: Number(row.revenue),
+        entries: Number(row.entries),
+        items: Number(row.items),
+      })),
+      products: products.map((row) => ({
+        productName: row.name,
+        revenue: Number(row.revenue),
+        quantity: Number(row.quantity),
+      })),
+    };
+  }
+
   async create(input: CreateSalesEntryInput): Promise<SalesEntry> {
     const row = await db.salesEntry.create({
       data: {

@@ -56,6 +56,8 @@ export const normalizeSettings = (settings: BusinessSettings | null | undefined)
       ? text(settings?.preOrderCutoffTime)
       : FALLBACK_SETTINGS.preOrderCutoffTime,
     preOrderHandoffTime: text(settings?.preOrderHandoffTime),
+    ...(Number.isInteger(settings?.preOrderDailyLimit) &&
+      (settings?.preOrderDailyLimit ?? 0) > 0 && { preOrderDailyLimit: settings?.preOrderDailyLimit as number }),
   };
 };
 

@@ -38,6 +38,7 @@ export const updatePreOrderSettingsSchemas = {
         .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 18:00")
         .exactOptional(),
       handoffTime: z.string().trim().max(80).exactOptional(),
+      dailyLimit: z.number().int().min(1).max(500).nullable().exactOptional(),
     })
     .refine((body) => Object.keys(body).length > 0, {
       message: "Nothing to change",

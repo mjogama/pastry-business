@@ -16,7 +16,7 @@ const weekday = (day: DateKey) => new Date(`${day}T00:00:00Z`).getUTCDay();
 /** The owner's hand-over schedule, set on `/cms/pre-orders`. */
 export type PreOrderSchedule = Pick<
   BusinessSettings,
-  "preOrderDays" | "preOrderCutoffDays" | "preOrderCutoffTime" | "preOrderHandoffTime"
+  "preOrderDays" | "preOrderCutoffDays" | "preOrderCutoffTime" | "preOrderHandoffTime" | "preOrderDailyLimit"
 >;
 
 export const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

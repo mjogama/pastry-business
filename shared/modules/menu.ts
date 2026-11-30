@@ -19,15 +19,18 @@ export interface BusinessSettings {
   preOrderCutoffTime: string;
   /** When and where at school, e.g. `12:00–1:00 PM, canteen`. Up to 80 characters, may be empty. */
   preOrderHandoffTime: string;
+  /** Most orders (not cancelled) per hand-over day; missing = no limit. */
+  preOrderDailyLimit?: number;
 }
 
 /** The fields `PUT /menu/settings/pre-orders` changes. */
-export type PreOrderSettingsKey = 
+export type PreOrderSettingsKey =
   | "preOrdersOpen"
   | "preOrderDays"
   | "preOrderCutoffDays"
   | "preOrderCutoffTime"
-  | "preOrderHandoffTime";
+  | "preOrderHandoffTime"
+  | "preOrderDailyLimit";
 
 /** `GET /menu`: everything the customer menu renders. Archived products are left out. */
 export interface MenuData {

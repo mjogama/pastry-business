@@ -8,7 +8,7 @@ server/src/app/        wiring, plain functions: server.ts (listen, shutdown), ap
                        middlewares/, routes/v1/routes.ts (mounts each module's router)
 server/src/shared/     @shared/*: errors/AppError.ts, http/response.ts (sendSuccess),
                        middlewares/validate.ts (validate({ body?, query?, params? })), logger.ts (pino; req.log)
-server/src/modules/    one folder per feature (classes): recipes/ (reference), sales-entry/, auth/, categories/, products/, menu/ (`GET /menu`, settings), pre-order/ (pre-orders, Resend emails), notification/ (CMS notifications), media/ (Cloudinary uploads), health/ (/health, /ready)
+server/src/modules/    one folder per feature (classes): recipes/ (reference), sales-entry/, auth/, categories/, products/, menu/ (`GET /menu`, settings), pre-order/ (pre-orders, Resend emails), notification/ (CMS notifications), costing/ (notes, ingredient prices, margins, prep), media/ (Cloudinary uploads), health/ (/health, /ready)
 server/prisma/         schema.prisma and migrations
 server/tests/          Vitest + Supertest
 client/app/            routes: (site)/ (/ and /menu), sales-tracker/, recipes/
@@ -34,3 +34,5 @@ scripts/               new-module.mjs, remove-module.mjs
 - `SERVER_API` is inlined into the client at build time (`client/next.config.ts`); changing it needs a rebuild.
 - Database: Postgres on Neon (Singapore). `DATABASE_URL` (pooled) at runtime, `DATABASE_URL_UNPOOLED` for migrations.
 - Server: Railway, from `server/Dockerfile`; `npm run migrate:deploy` runs before each deploy. Client: Vercel, with `SERVER_API` set before build.
+- In production the API refuses to start without `JWT_ACCESS_TTL_SECONDS` and `JWT_REFRESH_TTL_SECONDS` (e.g. `900` and `2592000`). Optional `OWNER_EMAIL` gets a "New pre-order" email.
+- CI: `.github/workflows/check.yml` runs `npm run check` on pull requests and pushes to `main`, against a Postgres service with the migrations applied (some server tests reach the database). Route tests that need no database mount one module on fakes with `moduleApp()` in `server/tests/helpers.ts`.

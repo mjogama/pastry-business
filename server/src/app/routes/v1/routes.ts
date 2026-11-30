@@ -4,6 +4,7 @@ import { sendSuccess } from "@shared/http/response";
 import { AuthModule } from "@modules/auth/auth.module";
 import { MenuModule } from "@modules/menu/menu.module";
 import { MediaModule } from "@modules/media/media.module";
+import { CostingModule } from "@modules/costing/costing.module";
 import { RecipesModule } from "@modules/recipes/recipes.module";
 import { ProductsModule } from "@modules/products/products.module";
 import { PreOrderModule } from "@modules/pre-order/pre-order.module";
@@ -26,5 +27,6 @@ v1Router.use("/recipes", new RecipesModule().router);
 v1Router.use("/sales-entries", new SalesEntryModule().router);
 v1Router.use("/pre-orders", new PreOrderModule().router);
 v1Router.use("/notifications", new NotificationModule().router);
+v1Router.use("/costing", new CostingModule().router);
 
 export default v1Router;

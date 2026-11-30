@@ -47,6 +47,7 @@ export class MenuService {
     cutoffDays,
     cutoffTime,
     handoffTime,
+    dailyLimit,
   }: UpdatePreOrderSettingsInput): Promise<BusinessSettings> {
     const {
       preOrdersOpen: _o,
@@ -63,6 +64,7 @@ export class MenuService {
         ...(cutoffDays !== undefined && { preOrderCutoffDays: cutoffDays }),
         ...(cutoffTime !== undefined && { preOrderCutoffTime: cutoffTime }),
         ...(handoffTime !== undefined && { preOrderHandoffTime: handoffTime }),
+        ...(dailyLimit !== undefined && { preOrderDailyLimit: dailyLimit }),
       },
       defaults,
     );

@@ -18,8 +18,8 @@ enum IngredientUnit {
 
 /// shared/modules/recipes.ts `Recipe`.
 model Recipe {
-  id          String          @id @default(uuid(7))
-  name        String          @db.VarChar(60)
+  id          String           @id @default(uuid(7))
+  name        String           @db.VarChar(60)
   category    String
   quantity    Int?
   /// Free text, e.g. "2 hr 30 min".
@@ -30,8 +30,9 @@ model Recipe {
   note        String?
   sections    RecipeSection[]
   steps       RecipeStep[]
-  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime        @updatedAt @db.Timestamptz(3)
+  products    ProductCosting[]
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
 
   @@index([category])
   @@map("recipes")
@@ -164,6 +165,7 @@ model Product {
   /// Sizes in menu order; none = no sizes. Price, discount and availability are then worked out from them.
   variants         ProductVariant[]
   preOrderItems    PreOrderItem[]
+  costing          ProductCosting?
   createdAt        DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime         @updatedAt @db.Timestamptz(3)
 
@@ -203,9 +205,23 @@ model BusinessSettings {
   /// Closing time on the cut-off day, Manila, HH:mm.
   preOrderCutoffTime  String   @default("23:59") @db.VarChar(5)
   preOrderHandoffTime String   @default("") @db.VarChar(80)
+  /// Most orders (not cancelled) per hand-over day; null = no limit.
+  preOrderDailyLimit  Int?
   updatedAt           DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("business_settings")
+}
+
+enum PreOrderEmailKind {
+  placed
+  confirmed
+  cancelled
+}
+
+enum PreOrderEmailStatus {
+  sent
+  failed
+  skipped
 }
 
 enum PreOrderStatus {
@@ -217,24 +233,28 @@ enum PreOrderStatus {
 
 /// shared/modules/pre-order.ts `PreOrder`.
 model PreOrder {
-  id            String         @id @default(uuid(7))
-  code          String         @unique @db.VarChar(8)
-  customerName  String         @db.VarChar(60)
-  email         String         @db.VarChar(254)
-  contactNumber String         @db.VarChar(20)
+  id            String               @id @default(uuid(7))
+  code          String               @unique @db.VarChar(8)
+  customerName  String               @db.VarChar(60)
+  email         String               @db.VarChar(254)
+  contactNumber String               @db.VarChar(20)
   /// Grade & section on older orders; no longer asked, "" since.
-  handoff       String         @default("") @db.VarChar(80)
+  handoff       String               @default("") @db.VarChar(80)
   /// Hand-over day (Manila), a calendar date.
-  pickupDate    DateTime       @db.Date
-  note          String         @default("")
-  status        PreOrderStatus @default(pending)
+  pickupDate    DateTime             @db.Date
+  note          String               @default("")
+  status        PreOrderStatus       @default(pending)
   cancelReason  String?
+  /// The last email sent to the customer about this order, and how it went.
+  emailKind     PreOrderEmailKind?
+  emailStatus   PreOrderEmailStatus?
+  emailAt       DateTime?            @db.Timestamptz(3)
   items         PreOrderItem[]
-  salesEntryId  String?        @unique
-  salesEntry    SalesEntry?    @relation(fields: [salesEntryId], references: [id], onDelete: SetNull)
+  salesEntryId  String?              @unique
+  salesEntry    SalesEntry?          @relation(fields: [salesEntryId], references: [id], onDelete: SetNull)
   notification  Notification?
-  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
-  updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
+  createdAt     DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime             @updatedAt @db.Timestamptz(3)
 
   @@index([pickupDate])
   @@map("pre_orders")
@@ -272,4 +292,59 @@ model Notification {
 
   @@index([createdAt])
   @@map("notifications")
+}
+
+/// shared/modules/costing.ts `IngredientPrice`: what a pack of an ingredient costs.
+model IngredientPrice {
+  id        String   @id @default(uuid(7))
+  /// Matched to recipe ingredients by name, ignoring case and spaces at the ends.
+  name      String   @db.VarChar(60)
+  /// Lowercased, trimmed `name`.
+  key       String   @unique @db.VarChar(60)
+  /// shared/modules/costing.ts `PriceUnit`.
+  unit      String   @db.VarChar(4)
+  /// Pack size in `unit`.
+  amount    Float
+  /// PHP per pack.
+  price     Decimal  @db.Decimal(10, 2)
+  position  Int
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("ingredient_prices")
+}
+
+/// Which recipe a product is baked from, and how many pieces one batch makes.
+model ProductCosting {
+  productId String   @id
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  recipeId  String
+  recipe    Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  yield     Int
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([recipeId])
+  @@map("product_costings")
+}
+
+/// shared/modules/costing.ts `CostingNote`: the owner's free notes on the Costing page.
+model CostingNote {
+  id        String   @id @default(uuid(7))
+  title     String   @db.VarChar(80)
+  /// A rich-text document (Tiptap JSON), shared/modules/costing.ts `NoteDoc`.
+  content   Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([updatedAt])
+  @@map("costing_notes")
+}
+
+/// One row: the owner's Google Sheet shown in /costing's Sheet tab.
+model CostingSettings {
+  id        String   @id @default("singleton")
+  /// The id from the sheet's link (docs.google.com/spreadsheets/d/<id>); null = none.
+  sheetId   String?  @db.VarChar(100)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("costing_settings")
 }

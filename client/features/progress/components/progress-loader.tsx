@@ -2,15 +2,11 @@
 
 import type { ReactNode } from "react";
 
-import { getSalesEntries } from "@/features/sales-tracker/api";
-import { dayKeyOf, toLocalDateTime } from "@/features/sales-tracker/lib/dates";
-import { useLoad } from "@/lib/use-load";
+import { useNow } from "@/features/sales-tracker/hooks/use-environment";
 
 import { Progress } from "./progress";
 
-const loadEntries = () => getSalesEntries();
-
-/** Loads every sales entry in the browser (the route needs the owner's session); today is Manila's date. */
+/** The Progress page loads its totals in the browser (the route needs the owner's session); today is Manila's date. */
 export function ProgressLoader({
   fallback,
   showThemeToggle = false,
@@ -18,8 +14,8 @@ export function ProgressLoader({
   fallback: ReactNode;
   showThemeToggle?: boolean;
 }) {
-  const entries = useLoad(loadEntries);
-  if (entries === undefined) return fallback;
-  // `null` tells the page the request failed, so it can say so instead of showing empty charts.
-  return <Progress entries={entries} today={dayKeyOf(toLocalDateTime(new Date()))} showThemeToggle={showThemeToggle} />;
+  // Manila now from the browser clock; null while prerendering (a render can't read the clock).
+  const now = useNow();
+  if (!now) return fallback;
+  return <Progress today={now.slice(0, 10)} showThemeToggle={showThemeToggle} fallback={fallback} />;
 }

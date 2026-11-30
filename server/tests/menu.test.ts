@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createApp } from "@app/app";
 import { MediaService } from "@modules/media/media.service";
+import type { BusinessSettings } from "@modules/menu/menu.schema";
 import { DEFAULT_SETTINGS, MenuService } from "@modules/menu/menu.service";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
@@ -118,7 +119,7 @@ describe("MenuService", () => {
       {
         findSettings: async () => null,
         saveSettings: async (s) => ({ ...s, ...preOrders }),
-        savePreOrderSettings: async (patch, defaults) => ({ ...defaults, ...preOrders, ...patch }),
+        savePreOrderSettings: async (patch, defaults) => ({ ...defaults, ...preOrders, ...patch }) as BusinessSettings,
       },
       { findAll: async () => [{ id: "c", name: "Breads", sortOrder: 0 }] } as never,
       { findAll: async (q?: { includeArchived?: boolean }) => (q?.includeArchived ? ["archived"] : []) } as never,

@@ -5,6 +5,7 @@ import { requireAuth } from "@shared/middlewares/requireAuth";
 import type { SalesEntryController } from "./sales-entry.controller";
 import {
   getSalesEntrySchemas,
+  salesSummarySchemas,
   listSalesEntriesSchemas,
   createSalesEntrySchemas,
   deleteSalesEntrySchemas,
@@ -17,8 +18,9 @@ export class SalesEntryRouter {
   constructor(controller: SalesEntryController) {
     // Every route is the owner's: entries are the bakery's revenue.
     this.router.get("/", requireAuth, validate(listSalesEntriesSchemas), controller.list);
-    // Before "/:id", so "product-suggestions" is not read as an id.
+    // Before "/:id", so "product-suggestions" and "summary" are not read as ids.
     this.router.get("/product-suggestions", requireAuth, controller.productSuggestions);
+    this.router.get("/summary", requireAuth, validate(salesSummarySchemas), controller.summary);
     this.router.get("/:id", requireAuth, validate(getSalesEntrySchemas), controller.getById);
     this.router.post("/", requireAuth, validate(createSalesEntrySchemas), controller.create);
     this.router.put("/:id", requireAuth, validate(updateSalesEntrySchemas), controller.update);

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ProductSale, SalesEntryRepository } from "@modules/sales-entry/sales-entry.repository";
 import type { SalesEntry } from "@modules/sales-entry/sales-entry.schema";
-import { manilaNow, SalesEntryService } from "@modules/sales-entry/sales-entry.service";
+import { manilaNow, SalesEntryService, weekdayCounts } from "@modules/sales-entry/sales-entry.service";
 import { BadRequestError, NotFoundError } from "@shared/errors/AppError";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -31,6 +31,13 @@ describe("SalesEntryService", () => {
       ]),
     ];
     const repository: SalesEntryRepository = {
+      summarize: async (from, to) => ({
+        days: [{ day: "2026-11-20", revenue: 162, entries: 1, items: 8 }].filter((d) => d.day >= from && d.day <= to),
+        products: [
+          { productName: "ube pandesal", revenue: 72, quantity: 6 },
+          { productName: "Ensaymada", revenue: 90, quantity: 2 },
+        ],
+      }),
       findAll: async (from, to) =>
         entries.filter((e) => (!from || e.date.slice(0, 10) >= from) && (!to || e.date.slice(0, 10) <= to)),
       findById: async (id) => entries.find((e) => e.id === id) ?? null,
@@ -53,6 +60,28 @@ describe("SalesEntryService", () => {
       },
     };
     service = new SalesEntryService(repository, () => NOW);
+  });
+
+  it("counts calendar days per weekday", () => {
+    // 2026-11-01 is a Sunday.
+    expect(weekdayCounts("2026-11-01", "2026-11-01")).toEqual([1, 0, 0, 0, 0, 0, 0]);
+    expect(weekdayCounts("2026-11-01", "2026-11-14")).toEqual([2, 2, 2, 2, 2, 2, 2]);
+    expect(weekdayCounts("2026-11-04", "2026-11-10")).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(weekdayCounts("2026-11-04", "2026-11-12")).toEqual([1, 1, 1, 2, 2, 1, 1]);
+  });
+
+  it("summarizes with weekday totals and the cost of what was sold", async () => {
+    const costed = new SalesEntryService(service["repository"], () => NOW, {
+      unitCosts: async () => new Map([["ube pandesal", 4.5]]),
+    });
+    const summary = await costed.summary("2026-11-15", "2026-11-21");
+    expect(summary.days).toEqual([{ day: "2026-11-20", revenue: 162, entries: 1, items: 8 }]);
+    expect(summary.products).toEqual([
+      { productName: "ube pandesal", revenue: 72, quantity: 6, cost: 27 },
+      { productName: "Ensaymada", revenue: 90, quantity: 2 },
+    ]);
+    expect(summary.weekdays[5]).toEqual({ weekday: 5, revenue: 162, days: 1 });
+    expect(summary.weekdays.map((w) => w.days)).toEqual([1, 1, 1, 1, 1, 1, 1]);
   });
 
   it("converts the clock to Manila wall-clock time", () => {

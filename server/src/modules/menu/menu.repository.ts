@@ -12,7 +12,10 @@ export interface MenuRepository {
   savePreOrderSettings(patch: PreOrderSettingsPatch, defaults: UpdateBusinessSettingsInput): Promise<BusinessSettings>;
 }
 
-export type PreOrderSettingsPatch = Partial<Pick<BusinessSettings, PreOrderSettingsKey>>;
+/** `preOrderDailyLimit: null` removes the limit. */
+export type PreOrderSettingsPatch = Partial<
+  Omit<Pick<BusinessSettings, PreOrderSettingsKey>, "preOrderDailyLimit"> & { preOrderDailyLimit: number | null }
+>;
 
 const toSettings = (row: {
   businessName: string;
@@ -24,6 +27,7 @@ const toSettings = (row: {
   preOrderCutoffDays: number;
   preOrderCutoffTime: string;
   preOrderHandoffTime: string;
+  preOrderDailyLimit: number | null;
 }): BusinessSettings => ({
   businessName: row.businessName,
   tagline: row.tagline,
@@ -34,6 +38,7 @@ const toSettings = (row: {
   preOrderCutoffDays: row.preOrderCutoffDays,
   preOrderCutoffTime: row.preOrderCutoffTime,
   preOrderHandoffTime: row.preOrderHandoffTime,
+  ...(row.preOrderDailyLimit !== null && { preOrderDailyLimit: row.preOrderDailyLimit }),
 });
 
 export class PrismaMenuRepository implements MenuRepository {

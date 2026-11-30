@@ -1,9 +1,13 @@
+import type { SalesDayTotal, SalesProductTotal, SalesWeekdayTotal } from "@common/modules/sales-entry";
 import { MONTH_NAMES, WEEKDAYS } from "@/features/sales-tracker/lib/dates";
-import { lineRevenue, sumMoney } from "@/features/sales-tracker/lib/money";
-import type { DayGroup } from "@/features/sales-tracker/lib/totals";
+import { sumMoney } from "@/features/sales-tracker/lib/money";
 import type { DayKey } from "@/features/sales-tracker/types";
 
-/** Everything here is derived from the Sales Tracker's entries, grouped by Manila day. Nothing is stored. */
+/** Built from the server's per-day totals (`GET /sales-entries/summary`), keyed by Manila day. Nothing is stored. */
+
+export type DayTotals = Map<DayKey, SalesDayTotal>;
+
+export const toDayTotals = (days: SalesDayTotal[]): DayTotals => new Map(days.map((day) => [day.day, day]));
 
 export type RangeId = "7d" | "30d" | "90d" | "12m";
 
@@ -92,14 +96,14 @@ export interface BucketTotal {
 }
 
 /** Revenue, entry count and items sold per bucket. Days outside every bucket are ignored. */
-export const totalsPerBucket = (days: Map<DayKey, DayGroup>, buckets: Bucket[]): BucketTotal[] => {
+export const totalsPerBucket = (days: DayTotals, buckets: Bucket[]): BucketTotal[] => {
   const totals = buckets.map((bucket) => ({ bucket, revenue: [] as number[], entries: 0, items: 0 }));
-  for (const [key, group] of days) {
+  for (const [key, day] of days) {
     const slot = totals.find(({ bucket }) => bucket.from <= key && key <= bucket.to);
     if (!slot) continue;
-    slot.revenue.push(group.total);
-    slot.entries += group.entries.length;
-    for (const entry of group.entries) for (const item of entry.items) slot.items += item.quantity;
+    slot.revenue.push(day.revenue);
+    slot.entries += day.entries;
+    slot.items += day.items;
   }
   return totals.map((slot) => ({ ...slot, revenue: sumMoney(slot.revenue) }));
 };
@@ -123,16 +127,16 @@ export interface Summary {
 
 const inRange = (key: DayKey, buckets: Bucket[]) => buckets[0].from <= key && key <= buckets[buckets.length - 1].to;
 
-export const summarize = (days: Map<DayKey, DayGroup>, buckets: Bucket[]): Summary => {
+export const summarize = (days: DayTotals, buckets: Bucket[]): Summary => {
   const summary: Summary = { revenue: 0, entries: 0, items: 0, sellingDays: 0, bestDay: null };
   const revenue: number[] = [];
-  for (const [key, group] of days) {
+  for (const [key, day] of days) {
     if (!inRange(key, buckets)) continue;
-    revenue.push(group.total);
-    summary.entries += group.entries.length;
-    for (const entry of group.entries) for (const item of entry.items) summary.items += item.quantity;
-    if (group.total > 0) summary.sellingDays += 1;
-    if (!summary.bestDay || group.total > summary.bestDay.total) summary.bestDay = { key, total: group.total };
+    revenue.push(day.revenue);
+    summary.entries += day.entries;
+    summary.items += day.items;
+    if (day.revenue > 0) summary.sellingDays += 1;
+    if (!summary.bestDay || day.revenue > summary.bestDay.total) summary.bestDay = { key, total: day.revenue };
   }
   summary.revenue = sumMoney(revenue);
   return summary;
@@ -142,36 +146,7 @@ export const summarize = (days: Map<DayKey, DayGroup>, buckets: Bucket[]): Summa
 export const change = (current: number, previous: number): number | null =>
   previous > 0 ? (current - previous) / previous : null;
 
-export interface ProductTotal {
-  productName: string;
-  revenue: number;
-  quantity: number;
-}
-
-/** Products by revenue in the range, names matched case-insensitively (the spelling of the latest sale wins). */
-export const topProducts = (days: Map<DayKey, DayGroup>, buckets: Bucket[], limit = 6): ProductTotal[] => {
-  const products = new Map<string, { productName: string; revenue: number[]; quantity: number; seen: string }>();
-  for (const [key, group] of days) {
-    if (!inRange(key, buckets)) continue;
-    for (const entry of group.entries) {
-      for (const item of entry.items) {
-        const id = item.productName.trim().toLowerCase();
-        const product = products.get(id) ?? { productName: "", revenue: [], quantity: 0, seen: "" };
-        if (entry.date >= product.seen) {
-          product.productName = item.productName.trim();
-          product.seen = entry.date;
-        }
-        product.revenue.push(lineRevenue(item.price, item.quantity));
-        product.quantity += item.quantity;
-        products.set(id, product);
-      }
-    }
-  }
-  return [...products.values()]
-    .map(({ productName, revenue, quantity }) => ({ productName, quantity, revenue: sumMoney(revenue) }))
-    .sort((a, b) => b.revenue - a.revenue || a.productName.localeCompare(b.productName))
-    .slice(0, limit);
-};
+export type ProductTotal = SalesProductTotal;
 
 export interface WeekdayAverage {
   weekday: (typeof WEEKDAYS)[number];
@@ -180,21 +155,29 @@ export interface WeekdayAverage {
   days: number;
 }
 
-/** Sunday-first. Only days up to `today` count, so the current partial month doesn't drag averages down. */
-export const weekdayAverages = (days: Map<DayKey, DayGroup>, buckets: Bucket[], today: DayKey): WeekdayAverage[] => {
-  const revenue = WEEKDAYS.map(() => [] as number[]);
-  const counts = WEEKDAYS.map(() => 0);
-  const last = buckets[buckets.length - 1].to < today ? buckets[buckets.length - 1].to : today;
-  for (let key = buckets[0].from; key <= last; key = addDays(key, 1)) {
-    const index = utc(key).getUTCDay();
-    counts[index] += 1;
-    revenue[index].push(days.get(key)?.total ?? 0);
-  }
-  return WEEKDAYS.map((weekday, index) => ({
-    weekday,
-    days: counts[index],
-    average: counts[index] ? Math.round((sumMoney(revenue[index]) / counts[index]) * 100) / 100 : 0,
-  }));
+/** Sunday-first, from the server's weekday totals (it counts every calendar day in the range). */
+export const weekdayAverages = (weekdays: SalesWeekdayTotal[]): WeekdayAverage[] =>
+  WEEKDAYS.map((weekday, index) => {
+    const total = weekdays.find((w) => w.weekday === index);
+    const days = total?.days ?? 0;
+    return { weekday, days, average: days ? Math.round(((total?.revenue ?? 0) / days) * 100) / 100 : 0 };
+  });
+
+export interface ProfitTotal {
+  revenue: number;
+  cost: number;
+  profit: number;
+  /** Products with a recipe cost, out of all sold. */
+  costed: number;
+  sold: number;
+}
+
+/** Profit on the products that have an ingredient cost; products without one are left out. */
+export const profitOf = (products: ProductTotal[]): ProfitTotal => {
+  const costed = products.filter((p) => p.cost !== undefined);
+  const revenue = sumMoney(costed.map((p) => p.revenue));
+  const cost = sumMoney(costed.map((p) => p.cost ?? 0));
+  return { revenue, cost, profit: sumMoney([revenue, -cost]), costed: costed.length, sold: products.length };
 };
 
 /** Clean axis ticks from 0 to at least `max` (1, 2 or 5 × 10ⁿ steps), about `count` of them. */

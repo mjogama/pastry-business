@@ -5,11 +5,15 @@ import type {
   SalesEntry,
   CreateSalesEntryInput,
   UpdateSalesEntryInput,
+  SalesSummaryQuery,
   ListSalesEntriesQuery,
 } from "@common/modules/sales-entry";
 
 export type {
   DayKey,
+  SalesSummary,
+  SalesDayTotal,
+  SalesProductTotal,
   LocalDateTime,
   ProductSuggestion,
   SalesEntry,
@@ -85,4 +89,19 @@ export const updateSalesEntrySchemas = {
 
 export const deleteSalesEntrySchemas = {
   params: idParams,
+};
+
+/** At most about two years per request. */
+const MAX_SUMMARY_DAYS = 800;
+
+export const salesSummarySchemas = {
+  query: z
+    .object({ from: dayKey, to: dayKey })
+    .refine(({ from, to }) => from <= to, { message: "`from` must not be after `to`", path: ["to"] })
+    .refine(
+      ({ from, to }) =>
+        (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000 <
+        MAX_SUMMARY_DAYS,
+      { message: `At most ${MAX_SUMMARY_DAYS} days`, path: ["from"] },
+    ) satisfies z.ZodType<SalesSummaryQuery>,
 };
