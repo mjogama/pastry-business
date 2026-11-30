@@ -1,6 +1,7 @@
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { logger } from "@shared/logger";
+import { attachOwnerSocket, closeOwnerSocket } from "@shared/realtime/owner-socket";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -14,12 +15,15 @@ const server = app.listen(env.PORT, env.HOST, (error) => {
   logger.info(`Server listening on http://${env.HOST}:${env.PORT} (${env.NODE_ENV})`);
 });
 
+attachOwnerSocket(server);
+
 let shuttingDown = false;
 
 const shutdown = (reason: string, exitCode: number) => {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info(`${reason} received, shutting down`);
+  closeOwnerSocket();
 
   server.close((error) => {
     if (error) logger.error({ err: error }, "Error while closing the server");

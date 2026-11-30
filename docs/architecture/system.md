@@ -8,7 +8,7 @@ server/src/app/        wiring, plain functions: server.ts (listen, shutdown), ap
                        middlewares/, routes/v1/routes.ts (mounts each module's router)
 server/src/shared/     @shared/*: errors/AppError.ts, http/response.ts (sendSuccess),
                        middlewares/validate.ts (validate({ body?, query?, params? })), logger.ts (pino; req.log)
-server/src/modules/    one folder per feature (classes): recipes/ (reference), sales-entry/, auth/, categories/, products/, menu/ (`GET /menu`, settings), pre-order/ (pre-orders, Resend emails), media/ (Cloudinary uploads), health/ (/health, /ready)
+server/src/modules/    one folder per feature (classes): recipes/ (reference), sales-entry/, auth/, categories/, products/, menu/ (`GET /menu`, settings), pre-order/ (pre-orders, Resend emails), notification/ (CMS notifications), media/ (Cloudinary uploads), health/ (/health, /ready)
 server/prisma/         schema.prisma and migrations
 server/tests/          Vitest + Supertest
 client/app/            routes: (site)/ (/ and /menu), sales-tracker/, recipes/
@@ -24,7 +24,8 @@ scripts/               new-module.mjs, remove-module.mjs
 1. Client: `client/lib/api/client.ts` fetches `SERVER_API` + path (`SERVER_API` ends in `/api/v1`, e.g. `http://localhost:8001/api/v1`), unwraps the envelope, throws `ApiError` with field errors on failure.
 2. Server `app.ts` order: request logger, helmet, CORS, `/health` and `/ready`, rate limit, body parsers (`BODY_LIMIT`), compression, v1 routes, not-found, `globalErrorHandler`.
 3. Module: `validate(schemas)` → controller → service → repository → Prisma.
-4. Envelope: `{ success: true, statusCode, message, data }` or `{ success: false, statusCode, status, message, details?, requestId? }` (`shared/http.ts`).
+4. Real-time: Socket.IO shares the HTTP server (`shared/realtime/owner-socket.ts`, path `/socket.io`, before Express, so no rate limit); only signed-in owners connect.
+5. Envelope: `{ success: true, statusCode, message, data }` or `{ success: false, statusCode, status, message, details?, requestId? }` (`shared/http.ts`).
 
 `/recipes`, `/sales-tracker`, `/` and `/menu` use the server. Each server-backed page follows the same client shape: `features/<name>/api.ts` (calls), `lib/normalize.ts` (cleans responses), a `*-loader.tsx` that passes `null` on a failed load (a server component inside `<Suspense>` for public data; a client component using `useLoad` with a `fallback` prop for owner data, since only the browser has the session cookies), and `apiErrorMessage()` for error text.
 

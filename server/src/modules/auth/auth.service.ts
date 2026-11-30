@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import type { AuthUser, LoginInput } from "./auth.schema";
 import { UnauthorizedError } from "@shared/errors/AppError";
 import { signToken, verifyToken } from "@shared/auth/tokens";
+import { disconnectUser } from "@shared/realtime/owner-socket";
 import type { AuthRepository, UserRecord } from "./auth.repository";
 
 export interface Session {
@@ -43,6 +44,7 @@ export class AuthService {
   /** Ends every session of this user, on every device. */
   async logoutEverywhere(userId: string): Promise<void> {
     await this.repository.bumpTokenVersion(userId);
+    disconnectUser(userId);
   }
 
   async me(userId: string): Promise<AuthUser> {

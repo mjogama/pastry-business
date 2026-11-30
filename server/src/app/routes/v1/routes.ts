@@ -9,6 +9,7 @@ import { ProductsModule } from "@modules/products/products.module";
 import { PreOrderModule } from "@modules/pre-order/pre-order.module";
 import { CategoriesModule } from "@modules/categories/categories.module";
 import { SalesEntryModule } from "@modules/sales-entry/sales-entry.module";
+import { NotificationModule } from "@modules/notification/notification.module";
 
 const v1Router = Router();
 
@@ -24,5 +25,6 @@ v1Router.use("/categories", new CategoriesModule().router);
 v1Router.use("/recipes", new RecipesModule().router);
 v1Router.use("/sales-entries", new SalesEntryModule().router);
 v1Router.use("/pre-orders", new PreOrderModule().router);
+v1Router.use("/notifications", new NotificationModule().router);
 
 export default v1Router;
