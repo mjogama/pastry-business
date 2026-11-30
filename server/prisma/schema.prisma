@@ -232,6 +232,7 @@ model PreOrder {
   items         PreOrderItem[]
   salesEntryId  String?        @unique
   salesEntry    SalesEntry?    @relation(fields: [salesEntryId], references: [id], onDelete: SetNull)
+  notification  Notification?
   createdAt     DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime       @updatedAt @db.Timestamptz(3)
 
@@ -254,4 +255,21 @@ model PreOrderItem {
   @@unique([preOrderId, position])
   @@index([productId])
   @@map("pre_order_items")
+}
+
+/// shared/modules/notification.ts `Notification`: one per placed pre-order, for the owner's CMS bell.
+model Notification {
+  id           String    @id @default(uuid(7))
+  /// Null once the order was deleted; the copied name, items and total stay.
+  preOrderId   String?   @unique
+  preOrder     PreOrder? @relation(fields: [preOrderId], references: [id], onDelete: SetNull)
+  customerName String    @db.VarChar(60)
+  /// shared/modules/notification.ts `NotificationItem[]`.
+  items        Json
+  total        Decimal   @db.Decimal(10, 2)
+  readAt       DateTime? @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("notifications")
 }

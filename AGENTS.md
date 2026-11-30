@@ -36,6 +36,6 @@ Loaded when you open files in that folder (each folder's `CLAUDE.md` imports its
 | Pre-orders (bag on `/menu`, `/cms/pre-orders`) | `client/features/pre-orders/` | `docs/architecture/pre-orders.md` |
 | Sales Tracker `/sales-tracker` | `client/features/sales-tracker/` | `docs/architecture/sales-tracker.md` |
 | Progress `/progress` | `client/features/progress/` | `docs/architecture/progress.md` |
-| CMS `/cms` | `client/features/admin/` | `docs/architecture/admin.md` |
+| CMS `/cms` (and its notifications, `client/features/notifications/`) | `client/features/admin/` | `docs/architecture/admin.md` |
 | Owner login `/sc/auth/login` | `client/features/auth/` | `docs/architecture/auth.md` |
 | Server, layout, request path, deployment | `server/` | `docs/architecture/system.md` |

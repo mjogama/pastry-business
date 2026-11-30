@@ -21,6 +21,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { SidebarSignOut } from "@/features/auth/components/sign-out";
+import { NotificationBell } from "@/features/notifications/components/notification-bell";
+import { NotificationsProvider } from "@/features/notifications/components/notifications-provider";
 import { cn } from "@/lib/utils";
 
 const PAGES = [
@@ -158,8 +160,10 @@ const SidebarContent = ({
           />
         ))}
       </nav>
-      <div className="flex px-1.5">
+      {/* Side by side when open; stacked in the 80px icon rail, where two don't fit. */}
+      <div className={cn("flex gap-2 px-1.5", collapsed && "flex-col")}>
         <ThemeToggle />
+        <NotificationBell side={onToggle ? "right" : "top"} />
       </div>
       <a
         href="/"
@@ -205,43 +209,45 @@ export function AdminShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-dvh flex-1">
-      <aside
-        className={cn(
-          "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-border bg-surface-2 transition-[width] duration-300 ease-in-out motion-reduce:transition-none min-[900px]:block",
-          collapsed ? "w-20" : "w-64",
-        )}
-      >
-        <div className="h-full w-64">
-          <SidebarContent collapsed={collapsed} onToggle={toggle} />
-        </div>
-      </aside>
-
-      <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
-        <SheetContent side="left" showCloseButton={false} className="w-72 max-w-[85vw] bg-surface-2 p-0">
-          <SheetTitle className="sr-only">CMS pages</SheetTitle>
-          <SheetDescription className="sr-only">Go to another page of the CMS.</SheetDescription>
-          <SidebarContent collapsed={false} onNavigate={() => setDrawerOpen(false)} />
-        </SheetContent>
-      </Sheet>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-background px-4 pt-[env(safe-area-inset-top)] min-[900px]:hidden">
-          <div className="flex h-16 w-full items-center gap-3">
-            <Button
-              variant="nav"
-              size="icon-touch"
-              className="min-[900px]:hidden"
-              aria-label="Open sidebar"
-              onClick={() => setDrawerOpen(true)}
-            >
-              <MenuIcon aria-hidden="true" />
-            </Button>
-            <span className="min-w-0 flex-1 truncate font-display text-entry-title font-bold">{title}</span>
+    <NotificationsProvider>
+      <div className="flex min-h-dvh flex-1">
+        <aside
+          className={cn(
+            "sticky top-0 hidden h-dvh shrink-0 overflow-hidden border-r border-border bg-surface-2 transition-[width] duration-300 ease-in-out motion-reduce:transition-none min-[900px]:block",
+            collapsed ? "w-20" : "w-64",
+          )}
+        >
+          <div className="h-full w-64">
+            <SidebarContent collapsed={collapsed} onToggle={toggle} />
           </div>
-        </header>
-        <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+        </aside>
+
+        <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <SheetContent side="left" showCloseButton={false} className="w-72 max-w-[85vw] bg-surface-2 p-0">
+            <SheetTitle className="sr-only">CMS pages</SheetTitle>
+            <SheetDescription className="sr-only">Go to another page of the CMS.</SheetDescription>
+            <SidebarContent collapsed={false} onNavigate={() => setDrawerOpen(false)} />
+          </SheetContent>
+        </Sheet>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-border bg-background px-4 pt-[env(safe-area-inset-top)] min-[900px]:hidden">
+            <div className="flex h-16 w-full items-center gap-3">
+              <Button
+                variant="nav"
+                size="icon-touch"
+                className="min-[900px]:hidden"
+                aria-label="Open sidebar"
+                onClick={() => setDrawerOpen(true)}
+              >
+                <MenuIcon aria-hidden="true" />
+              </Button>
+              <span className="min-w-0 flex-1 truncate font-display text-entry-title font-bold">{title}</span>
+            </div>
+          </header>
+          <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+        </div>
       </div>
-    </div>
+    </NotificationsProvider>
   );
 }

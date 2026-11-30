@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 
+import { logger } from "@shared/logger";
 import type { Product } from "@common/modules/product";
 import { DEFAULT_SETTINGS } from "../menu/menu.service";
 import type { PreOrderMailer } from "./pre-order.mailer";
@@ -7,6 +8,7 @@ import type { BusinessSettings } from "@common/modules/menu";
 import type { MenuRepository } from "../menu/menu.repository";
 import type { PreOrderRepository } from "./pre-order.repository";
 import type { ProductsRepository } from "../products/products.repository";
+import type { PreOrderNotifier } from "../notification/notification.service";
 import { BadRequestError, ConflictError, NotFoundError } from "@shared/errors/AppError";
 import type {
   DayKey,
@@ -59,6 +61,7 @@ export class PreOrderService {
     private readonly products: Pick<ProductsRepository, "findById">,
     private readonly settings: Pick<MenuRepository, "findSettings">,
     private readonly mailer: PreOrderMailer,
+    private readonly notifier: PreOrderNotifier,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -85,6 +88,10 @@ export class PreOrderService {
       items: await this.priceItems(items, input.pickupDate),
     });
     void this.mailer.send("placed", order, settings);
+    // The order is saved, so a failed notification must not fail the customer's request.
+    await this.notifier
+      .preOrderPlaced(order)
+      .catch((error: unknown) => logger.error({ err: error, code: order.code }, "Pre-order notification failed"));
     return order;
   }
 

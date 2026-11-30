@@ -12,6 +12,8 @@ export type TokenType = "access" | "refresh";
 export interface TokenClaims {
   userId: string;
   version: number;
+  /** When the token stops working, in ms since the epoch; missing when it never expires. */
+  expiresAt?: number;
 }
 
 const secrets = { access: env.JWT_ACCESS_SECRET, refresh: env.JWT_REFRESH_SECRET };
@@ -30,7 +32,11 @@ export const verifyToken = (type: TokenType, token: string): TokenClaims => {
     const payload = jwt.verify(token, secrets[type], { algorithms: ["HS256"] });
     if (typeof payload !== "string" && payload.type === type && payload.sub) {
       const version = Number.isInteger(payload.ver) ? (payload.ver as number) : 0;
-      return { userId: payload.sub, version };
+      return {
+        userId: payload.sub,
+        version,
+        ...(typeof payload.exp === "number" && { expiresAt: payload.exp * 1000 }),
+      };
     }
   } catch {
     // fall through to the error below

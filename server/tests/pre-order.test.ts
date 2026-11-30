@@ -31,16 +31,19 @@ describe("PreOrderService", () => {
   let orders: PreOrder[];
   let entries: CompletionEntry[];
   let sent: { kind: PreOrderEmailKind; code: string }[];
+  let notified: string[];
   let settings: BusinessSettings;
   let pandesal: Product;
   let ensaymada: Product;
   let products: Product[];
   let service: PreOrderService;
+  let repository: PreOrderRepository;
 
   beforeEach(() => {
     orders = [];
     entries = [];
     sent = [];
+    notified = [];
     settings = {
       businessName: "Pato",
       tagline: "",
@@ -55,7 +58,7 @@ describe("PreOrderService", () => {
     ensaymada = product({ name: "Ensaymada", price: 60, discountPrice: 10, discountEndsAt: "2026-11-26" });
     products = [pandesal, ensaymada, product({ name: "Old", isArchived: true })];
 
-    const repository: PreOrderRepository = {
+    repository = {
       findAll: async () => orders,
       findById: async (id) => orders.find((o) => o.id === id) ?? null,
       codeExists: async (code) => orders.some((o) => o.code === code),
@@ -93,6 +96,7 @@ describe("PreOrderService", () => {
       { findById: async (id) => products.find((p) => p.id === id) ?? null },
       { findSettings: async () => settings },
       { send: async (kind, order) => void sent.push({ kind, code: order.code }) },
+      { preOrderPlaced: async (order) => void notified.push(order.code) },
       () => NOW,
     );
   });
@@ -120,6 +124,7 @@ describe("PreOrderService", () => {
       { productId: ensaymada.id, productName: "Ensaymada", price: 50, quantity: 1 },
     ]);
     expect(sent).toEqual([{ kind: "placed", code: order.code }]);
+    expect(notified).toEqual([order.code]);
   });
 
   it("prices a product with sizes per size and needs an available size", async () => {
@@ -211,6 +216,24 @@ describe("PreOrderService", () => {
     settings.preOrdersOpen = false;
     await expect(service.create(input())).rejects.toMatchObject({ statusCode: 409 });
     expect(orders).toHaveLength(0);
+    expect(notified).toHaveLength(0);
+  });
+
+  it("still places the order when the notification fails", async () => {
+    service = new PreOrderService(
+      repository,
+      { findById: async (id) => products.find((p) => p.id === id) ?? null },
+      { findSettings: async () => settings },
+      { send: async () => undefined },
+      {
+        preOrderPlaced: async () => {
+          throw new Error("database down");
+        },
+      },
+      () => NOW,
+    );
+    await expect(service.create(input())).resolves.toMatchObject({ status: "pending" });
+    expect(orders).toHaveLength(1);
   });
 
   it("confirms, then completes into a Sales Tracker entry", async () => {
